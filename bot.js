@@ -77,12 +77,29 @@ function askAI(msg) {
   });
 }
 
+// 群消息 - 响应所有群
 bot.on("message.group", async (msg) => {
-  if (msg.group_id !== GROUP_ID) return;
   const t = msg.raw_message||"";
   const at = msg.atme;
+  console.log("收到群消息:", msg.group_id, "来自:", msg.sender?.nickname, "内容:", t.slice(0,30));
   for (const [k,v] of Object.entries(KEYWORDS)) { if (t.includes(k)) { msg.reply(v); return; } }
-  if (at || (t.length>5&&Math.random()<0.1)) { const r = await askAI(t); if (r) msg.reply(r); }
+  if (at || (t.length>5&&Math.random()<0.1)) { 
+    const r = await askAI(t); 
+    if (r) msg.reply(r); 
+    else if (at) msg.reply("嗯？我在呢(´▽`ʃƪ)");
+  }
+});
+
+// 私聊消息
+bot.on("message.private", async (msg) => {
+  const t = msg.raw_message||"";
+  console.log("收到私聊:", msg.sender?.nickname, ":", t.slice(0,30));
+  for (const [k,v] of Object.entries(KEYWORDS)) { if (t.includes(k)) { msg.reply(v); return; } }
+  if (t.length>2) {
+    const r = await askAI(t);
+    if (r) msg.reply(r);
+    else msg.reply("小七在呢～有什么可以帮你的？");
+  }
 });
 
 process.on("uncaughtException", (e) => console.error("异常:", e.message));
