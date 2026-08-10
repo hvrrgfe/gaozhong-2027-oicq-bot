@@ -110,3 +110,14 @@ process.on("uncaughtException", (e) => {
 
 bot.login();
 setInterval(() => {}, 60000);
+
+// 状态页面
+const http = require("http");
+http.createServer((req, res) => {
+  res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});
+  res.end(`<html><body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px">
+    <h2>🤖 高中2027 AI机器人</h2><p>✅ 运行中</p>
+    <p>QQ: ${QQ_ACCOUNT}</p>
+    <p>AI: ${DEEPSEEK_KEY ? '已开启' : '未配置'}</p>
+    <p style="color:#ffb300">⚠️ 到 Railway Logs 查看登录二维码</p></body></html>`);
+}).listen(process.env.PORT || 8080);
