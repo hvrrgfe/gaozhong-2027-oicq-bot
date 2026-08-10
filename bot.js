@@ -76,17 +76,25 @@ function askAI(msg) {
 }
 
 bot.on("system.login.qrcode", function (event) {
-  console.log("=== 请扫码登录 ===");
+  console.log("=== 请扫码登录（新二维码） ===");
   try {
-    // 保存二维码为图片
     if (event && event.image) {
       fs.writeFileSync("/data/qrcode.png", event.image);
-      console.log("✅ 二维码已保存到 /data/qrcode.png");
-      console.log("🌐 访问状态页面查看二维码");
+      console.log("✅ 新二维码已保存，3分钟内扫码");
     }
   } catch(e) {
     console.log("保存二维码失败:", e.message);
   }
+});
+
+bot.on("system.login.slider", () => {
+  console.log("收到滑块验证");
+});
+bot.on("system.login.device", () => {
+  console.log("收到设备验证");
+});
+bot.on("system.login.error", (e) => {
+  console.log("登录错误:", e.message, "code:", e.code);
 });
 
 bot.on("system.login.error", (e) => {
@@ -133,12 +141,14 @@ http.createServer((req, res) => {
     return;
   }
   res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});
-  res.end(`<html><body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px;text-align:center">
+  res.end(`<html><head><meta http-equiv="refresh" content="5"></head>
+    <body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px;text-align:center">
     <h2>🤖 高中2027 AI机器人</h2><p>✅ 运行中</p>
     <p>QQ: ${QQ_ACCOUNT}</p>
     <p>AI: ${DEEPSEEK_KEY ? '已开启' : '未配置'}</p>
-    <p style="color:#ffb300">请用手机QQ扫下面的二维码登录👇</p>
-    <img src="/qrcode.png" style="max-width:300px;background:#fff;padding:10px;border-radius:10px"><br>
-    <p>扫码后刷新本页确认登录状态</p>
+    <p style="color:#ffb300">用手机QQ扫下面二维码登录👇</p>
+    <img src="/qrcode.png?t=${Date.now()}" style="max-width:300px;background:#fff;padding:10px;border-radius:10px;border:2px solid #ffb300"><br>
+    <p style="color:#888">二维码每3分钟失效，自动刷新</p>
+    <p style="font-size:12px;color:#666">页面每5秒自动刷新</p>
     </body></html>`);
 }).listen(process.env.PORT || 8080);
