@@ -128,7 +128,7 @@ setInterval(() => {}, 60000);
 // 状态页面（显示二维码）
 const http = require("http");
 http.createServer((req, res) => {
-  if (req.url === "/qrcode.png") {
+  if (req.url && req.url.startsWith("/qrcode.png")) {
     // 提供二维码图片
     try {
       const img = fs.readFileSync("/data/qrcode.png");
