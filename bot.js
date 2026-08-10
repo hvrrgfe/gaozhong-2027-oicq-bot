@@ -1,176 +1,138 @@
-const WebSocket = require('ws');
-const https = require('https');
-
-const APPID = "1905389281";
-const TOKEN = process.env.QQAPPSECRET || "";
-const DEEPSEEK_KEY = process.env.DEEPSEEK_API_KEY || "";
-const GROUP_ID = process.env.GROUP_ID || "1067936907";
-
-console.log("🤖 高中2027 QQ官方机器人启动中...");
-console.log("AppID:", APPID);
-console.log("AI:", DEEPSEEK_KEY ? "✅已开启" : "❌未配置");
-
-// 关键词回复
-const KEYWORDS = {
-  "活动": "📅 周五20:00卷王·周六19:00自习·周日中午错题",
-  "积分": "🏆 刷题+3/+5·错题+1/+2·自习+5/+10·flag-5/+15·笔记+5/+3",
-};
-const PERSONA = "你是一个叫'小七'的高中生，高中2027群的一员。活泼可爱，喜欢二次元，聊天自然简短。";
-
-function askAI(msg) {
-  if (!DEEPSEEK_KEY) return Promise.resolve(null);
-  return new Promise((r) => {
-    const d = JSON.stringify({model:"deepseek-v4-flash",
-      messages:[{role:"system",content:PERSONA},{role:"user",content:msg}],
-      temperature:0.8,max_tokens:200});
-    const req = https.request({hostname:"api.deepseek.com",path:"/v1/chat/completions",
-      method:"POST",headers:{"Authorization":"Bearer "+DEEPSEEK_KEY,"Content-Type":"application/json","Content-Length":Buffer.byteLength(d)},
-      timeout:15000}, (res) => {
-      let b="";res.on("data",(c)=>b+=c);res.on("end",()=>{try{r(JSON.parse(b).choices?.[0]?.message?.content)}catch{r(null)}});
-    });
-    req.on("error",()=>r(null));req.write(d);req.end();
-  });
-}
-
-// 连接QQ官方WebSocket API
-const wsUrl = "wss://api.sgroup.qq.com/websocket";
-const apiHost = "api.sgroup.qq.com";
-let ws = null;
-let heartbeatInterval = null;
-let seq = 0;
-
-function connect() {
-  ws = new WebSocket(wsUrl, {
-    headers: {
-      "Authorization": "Bot " + APPID + "." + TOKEN,
-    }
-  });
-
-  ws.on("open", () => {
-    console.log("✅ WebSocket已连接");
-  });
-
-  ws.on("message", async (raw) => {
-    try {
-      const data = JSON.parse(raw.toString());
-      const op = data.op;
-      const t = data.t;
-      const d = data.d;
-
-      // Hello - 开始心跳
-      if (op === 10) {
-        console.log("✅ 收到Hello，开始心跳");
-        const interval = d.heartbeat_interval;
-        heartbeatInterval = setInterval(() => {
-          ws.send(JSON.stringify({op: 1, d: seq}));
-        }, interval);
-        // 发送Identify
-        ws.send(JSON.stringify({
-          op: 2,
-          d: {
-            token: "Bot " + APPID + "." + TOKEN,
-            intents: 1 << 9 | 1 << 25, // GUILD_MESSAGES + AT_MESSAGES
-            shard: [0, 1],
-          }
-        }));
-        return;
-      }
-
-      // Ready - 连接就绪
-      if (op === 0 && t === "READY") {
-        console.log("✅ 机器人已就绪, session:", d.session_id);
-        // 更新状态文件
-        require('fs').writeFileSync("/data/status", "online");
-        return;
-      }
-
-      // 心跳回复
-      if (op === 11) {
-        return;
-      }
-
-      // 消息事件
-      if (op === 0 && t === "AT_MESSAGE_CREATE") {
-        seq = data.s;
-        handleMessage(d);
-      }
-
-    } catch(e) {
-      console.log("消息解析错误:", e.message);
-    }
-  });
-
-  ws.on("close", (code) => {
-    console.log("❌ 连接断开:", code);
-    if (heartbeatInterval) clearInterval(heartbeatInterval);
-    setTimeout(connect, 5000);
-  });
-
-  ws.on("error", (e) => {
-    console.log("❌ 连接错误:", e.message);
-  });
-}
-
-async function handleMessage(d) {
-  const content = (d.content || "").replace(/<@!\d+>/g, "").trim();
-  const channelId = d.channel_id;
-  const guildId = d.guild_id;
-  const author = d.author?.username || "用户";
-
-  console.log("收到消息:", content.slice(0,30), "来自:", author, "频道:", channelId);
-
-  // 关键词回复
-  for (const [k, v] of Object.entries(KEYWORDS)) {
-    if (content.includes(k)) {
-      sendMsg(channelId, guildId, v);
-      return;
-    }
-  }
-
-  // AI回复
-  if (content.length > 1) {
-    const reply = await askAI(content);
-    if (reply) {
-      sendMsg(channelId, guildId, reply);
-    }
-  }
-}
-
-function sendMsg(channelId, guildId, content) {
-  const data = JSON.stringify({
-    content: content,
-    msg_type: 0,
-    // 回复消息
-  });
-  const req = https.request({
-    hostname: apiHost,
-    path: `/channels/${channelId}/messages`,
-    method: "POST",
-    headers: {
-      "Authorization": "Bot " + APPID + "." + TOKEN,
-      "Content-Type": "application/json",
-      "Content-Length": Buffer.byteLength(data),
-    },
-    timeout: 10000,
-  });
-  req.on("error", (e) => console.log("发送失败:", e.message));
-  req.write(data);
-  req.end();
-}
-
-// 启动连接
-connect();
-
-// 状态服务器
+const https = require("https");
 const http = require("http");
+const fs = require("fs");
+
+const APPID = process.env.QQAPPID || "1905389281";
+const SECRET = process.env.QQAPPSECRET || "";
+const GROUP_ID = process.env.GROUP_ID || "1067936907";
+const DEEPSEEK_KEY = process.env.DEEPSEEK_API_KEY || "";
+
+let accessToken = "";
+let ws = null;
+let seq = 0;
+let heartbeatTimer = null;
+
+// 获取Access Token
+function getAccessToken() {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify({ appId: APPID, clientSecret: SECRET });
+    const req = https.request({
+      hostname: "api.bot.qq.com",
+      path: "/app/getAppAccessToken",
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+    }, (res) => {
+      let data = "";
+      res.on("data", c => data += c);
+      res.on("end", () => {
+        try {
+          const j = JSON.parse(data);
+          if (j.access_token) { accessToken = j.access_token; resolve(j); }
+          else reject(new Error("获取token失败: " + data));
+        } catch(e) { reject(e); }
+      });
+    });
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+// 连接WebSocket
+function connect() {
+  const WebSocket = require("ws");
+  ws = new WebSocket("wss://api.sgroup.qq.com/websocket", { headers: { Authorization: "QQBot " + accessToken } });
+  ws.on("open", () => {
+    console.log("WebSocket已打开，发送Identify...");
+    ws.send(JSON.stringify({ op: 2, d: { token: "QQBot " + accessToken, intents: 1 << 30, shard: [0,1] } }));
+  });
+  ws.on("message", (data) => {
+    try {
+      const msg = JSON.parse(data.toString());
+      if (msg.op === 10) {
+        const heartbeat = msg.d.heartbeat_interval || 41250;
+        heartbeatTimer = setInterval(() => ws.send(JSON.stringify({ op: 1, d: seq })), heartbeat);
+        console.log("✅ 已连接，开始接收消息");
+      } else if (msg.op === 0) {
+        seq = msg.s || seq;
+        handleEvent(msg);
+      }
+    } catch(e) { console.log("解析消息失败:", e.message); }
+  });
+  ws.on("close", () => { console.log("连接断开，重连中..."); clearInterval(heartbeatTimer); setTimeout(connect, 5000); });
+  ws.on("error", (e) => { console.log("WebSocket错误:", e.message); });
+}
+
+// 处理事件
+function handleEvent(msg) {
+  const t = msg.t;
+  const d = msg.d || {};
+  if (t === "AT_MESSAGE_CREATE" || t === "GROUP_AT_MESSAGE_CREATE") {
+    const content = (d.content||"").replace(/<@![0-9]+>/g,"").trim();
+    console.log("收到@消息:", content);
+    const reply = async (text) => {
+      try {
+        // 群聊消息发送
+        const body = JSON.stringify({ msg_type: 0, content: text, msg_seq: Math.floor(Math.random()*100000), msg_id: d.id });
+        const req = https.request({
+          hostname: "api.sgroup.qq.com",
+          path: `/v2/groups/${d.group_openid}/messages`,
+          method: "POST",
+          headers: { "Authorization": "QQBot " + accessToken, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+        }, (res) => { let rd=""; res.on("data",c=>rd+=c); res.on("end",()=>console.log("发送结果:",rd)); });
+        req.on("error", e => console.log("发送失败:", e.message));
+        req.write(body); req.end();
+      } catch(e) { console.log("发送异常:", e); }
+    };
+    // 关键词
+    if (content.includes("活动")) reply("🎯 本周活动：\n⚡谁是卷王(周六晚)\n🩺错题ICU(周日)\n📚云端自习室\n🏅积分头衔奖励");
+    else if (content.includes("积分")) reply("📊 积分体系：刷题+5/答疑+2/自习室+10/笔记+5，群头衔奖励，腾讯文档公示");
+    else if (content.includes("群号")) reply("🏫 高中2027，群号：1067936907");
+    else if (content.includes("你好") || content.includes("在吗")) reply("嘿！我在呢～(´▽`ʃƪ)");
+    else if (content.length > 3) {
+      // AI回复
+      if (DEEPSEEK_KEY) {
+        askAI(content).then(r => { if (r) reply(r); });
+      } else {
+        reply("小七在～有什么事吗？");
+      }
+    }
+  }
+}
+
+// DeepSeek AI
+function askAI(text) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify({ model: "deepseek-chat", messages: [{ role: "user", content: "你是高中2027群的AI助手小七，一个活泼的高中生，说话幽默温暖。问题：" + text }], max_tokens: 200 });
+    const req = https.request({
+      hostname: "api.deepseek.com", path: "/chat/completions", method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + DEEPSEEK_KEY, "Content-Length": Buffer.byteLength(body) }
+    }, (res) => { let d=""; res.on("data",c=>d+=c); res.on("end",()=>{ try{ resolve(JSON.parse(d).choices[0].message.content); }catch(e){ resolve(null);} }); });
+    req.on("error", () => resolve(null));
+    req.write(body); req.end();
+  });
+}
+
+// 状态页
 http.createServer((req, res) => {
-  res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});
+  res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"});
   res.end(`<html><body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px;text-align:center">
-    <h2>🤖 高中2027 QQ官方机器人</h2>
+    <h2>🤖 高中2027 QQ机器人</h2>
     <p>AppID: ${APPID}</p>
     <p>AI: ${DEEPSEEK_KEY ? '✅已开启' : '❌未配置'}</p>
-    <p>状态: ${ws?.readyState === 1 ? '✅已连接' : '⏳连接中...'}</p>
+    <p>状态: ${ws && ws.readyState===1 ? '✅已连接' : '⏳连接中...'}</p>
     </body></html>`);
 }).listen(process.env.PORT || 8080);
 
-setInterval(() => {}, 60000);
+// 启动
+(async () => {
+  console.log("启动QQ机器人...");
+  try {
+    await getAccessToken();
+    console.log("✅ 获取AccessToken成功");
+    connect();
+  } catch(e) {
+    console.log("❌ 获取AccessToken失败:", e.message);
+    setTimeout(() => process.exit(1), 5000);
+  }
+})();
