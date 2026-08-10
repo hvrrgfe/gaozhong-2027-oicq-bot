@@ -1,10 +1,9 @@
 FROM node:20-slim
 
 WORKDIR /app
-COPY package.json .
-
-# 安装依赖（不吞错误）
-RUN npm install --registry=https://registry.npmjs.org
+# 复制oicq本地包（避免联网下载失败）
+COPY oicq-2.3.1.tgz package.json ./
+RUN npm install ./oicq-2.3.1.tgz
 
 COPY . .
 CMD ["node", "bot.js"]
