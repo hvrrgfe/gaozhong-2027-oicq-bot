@@ -1,61 +1,16 @@
-const { createClient } = require("oicq");
-const https = require("https");
-const fs = require("fs");
+const WebSocket = require('ws');
+const https = require('https');
 
-const QQ_ACCOUNT = parseInt(process.env.QQ_ACCOUNT || "0");
-const QQ_PASSWORD = process.env.QQ_PASSWORD || "";
-const GROUP_ID = parseInt(process.env.GROUP_ID || "1067936907");
+const APPID = "1905389281";
+const TOKEN = process.env.QQAPPSECRET || "";
 const DEEPSEEK_KEY = process.env.DEEPSEEK_API_KEY || "";
+const GROUP_ID = process.env.GROUP_ID || "1067936907";
 
-const dataDir = "/data";
-if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-
-console.log("🤖 高中2027 AI机器人启动中...");
-console.log("QQ:", QQ_ACCOUNT);
+console.log("🤖 高中2027 QQ官方机器人启动中...");
+console.log("AppID:", APPID);
 console.log("AI:", DEEPSEEK_KEY ? "✅已开启" : "❌未配置");
 
-let bot = createClient(QQ_ACCOUNT, {
-  password: QQ_PASSWORD,
-  platform: 5,
-  data_dir: dataDir,
-});
-
-let sliderUrl = "";   // 滑块验证URL
-let smsCode = "";     // 用户输入的短信验证码
-
-// 登录事件
-bot.on("system.login.qrcode", (e) => {
-  console.log("尝试密码登录...");
-  bot.login(); // 重试密码登录
-});
-
-bot.on("system.login.slider", (e) => {
-  sliderUrl = e.url;
-  console.log("需要滑块验证，请在浏览器打开:", e.url);
-  // 尝试5秒后自动重试
-  setTimeout(() => { sliderUrl = ""; bot.login(); }, 10000);
-});
-
-bot.on("system.login.device", (e) => {
-  console.log("需要设备锁验证，5秒后重试密码登录...");
-  setTimeout(() => bot.login(), 5000);
-});
-
-bot.on("system.login.plain", (e) => {
-  console.log("需要短信验证码, 请在页面输入");
-  // 等待用户输入短信码
-});
-
-bot.on("system.online", () => {
-  console.log("✅✅ 登录成功! QQ:", bot.nickname);
-});
-
-bot.on("system.login.error", (e) => {
-  console.log("登录状态:", e.message, "code:", e.code);
-  setTimeout(() => { try { bot.login(); } catch{} }, 8000);
-});
-
-// AI功能
+// 关键词回复
 const KEYWORDS = {
   "活动": "📅 周五20:00卷王·周六19:00自习·周日中午错题",
   "积分": "🏆 刷题+3/+5·错题+1/+2·自习+5/+10·flag-5/+15·笔记+5/+3",
@@ -77,76 +32,145 @@ function askAI(msg) {
   });
 }
 
-// 群消息 - 响应所有群
-bot.on("message.group", async (msg) => {
-  const t = msg.raw_message||"";
-  const at = msg.atme;
-  console.log("收到群消息:", msg.group_id, "来自:", msg.sender?.nickname, "内容:", t.slice(0,30));
-  for (const [k,v] of Object.entries(KEYWORDS)) { if (t.includes(k)) { msg.reply(v); return; } }
-  if (at || (t.length>5&&Math.random()<0.1)) { 
-    const r = await askAI(t); 
-    if (r) msg.reply(r); 
-    else if (at) msg.reply("嗯？我在呢(´▽`ʃƪ)");
+// 连接QQ官方WebSocket API
+const wsUrl = "wss://sandbox.api.sgroup.qq.com/websocket";
+// 发送消息也用沙箱
+const apiHost = "sandbox.api.sgroup.qq.com";
+let ws = null;
+let heartbeatInterval = null;
+let seq = 0;
+
+function connect() {
+  ws = new WebSocket(wsUrl, {
+    headers: {
+      "Authorization": "Bot " + APPID + "." + TOKEN,
+    }
+  });
+
+  ws.on("open", () => {
+    console.log("✅ WebSocket已连接");
+  });
+
+  ws.on("message", async (raw) => {
+    try {
+      const data = JSON.parse(raw.toString());
+      const op = data.op;
+      const t = data.t;
+      const d = data.d;
+
+      // Hello - 开始心跳
+      if (op === 10) {
+        console.log("✅ 收到Hello，开始心跳");
+        const interval = d.heartbeat_interval;
+        heartbeatInterval = setInterval(() => {
+          ws.send(JSON.stringify({op: 1, d: seq}));
+        }, interval);
+        // 发送Identify
+        ws.send(JSON.stringify({
+          op: 2,
+          d: {
+            token: "Bot " + APPID + "." + TOKEN,
+            intents: 1 << 9 | 1 << 25, // GUILD_MESSAGES + AT_MESSAGES
+            shard: [0, 1],
+          }
+        }));
+        return;
+      }
+
+      // Ready - 连接就绪
+      if (op === 0 && t === "READY") {
+        console.log("✅ 机器人已就绪, session:", d.session_id);
+        // 更新状态文件
+        require('fs').writeFileSync("/data/status", "online");
+        return;
+      }
+
+      // 心跳回复
+      if (op === 11) {
+        return;
+      }
+
+      // 消息事件
+      if (op === 0 && t === "AT_MESSAGE_CREATE") {
+        seq = data.s;
+        handleMessage(d);
+      }
+
+    } catch(e) {
+      console.log("消息解析错误:", e.message);
+    }
+  });
+
+  ws.on("close", (code) => {
+    console.log("❌ 连接断开:", code);
+    if (heartbeatInterval) clearInterval(heartbeatInterval);
+    setTimeout(connect, 5000);
+  });
+
+  ws.on("error", (e) => {
+    console.log("❌ 连接错误:", e.message);
+  });
+}
+
+async function handleMessage(d) {
+  const content = (d.content || "").replace(/<@!\d+>/g, "").trim();
+  const channelId = d.channel_id;
+  const guildId = d.guild_id;
+  const author = d.author?.username || "用户";
+
+  console.log("收到消息:", content.slice(0,30), "来自:", author, "频道:", channelId);
+
+  // 关键词回复
+  for (const [k, v] of Object.entries(KEYWORDS)) {
+    if (content.includes(k)) {
+      sendMsg(channelId, guildId, v);
+      return;
+    }
   }
-});
 
-// 私聊消息
-bot.on("message.private", async (msg) => {
-  const t = msg.raw_message||"";
-  console.log("收到私聊:", msg.sender?.nickname, ":", t.slice(0,30));
-  for (const [k,v] of Object.entries(KEYWORDS)) { if (t.includes(k)) { msg.reply(v); return; } }
-  if (t.length>2) {
-    const r = await askAI(t);
-    if (r) msg.reply(r);
-    else msg.reply("小七在呢～有什么可以帮你的？");
+  // AI回复
+  if (content.length > 1) {
+    const reply = await askAI(content);
+    if (reply) {
+      sendMsg(channelId, guildId, reply);
+    }
   }
-});
+}
 
-process.on("uncaughtException", (e) => console.error("异常:", e.message));
+function sendMsg(channelId, guildId, content) {
+  const data = JSON.stringify({
+    content: content,
+    msg_type: 0,
+    // 回复消息
+  });
+  const req = https.request({
+    hostname: apiHost,
+    path: `/channels/${channelId}/messages`,
+    method: "POST",
+    headers: {
+      "Authorization": "Bot " + APPID + "." + TOKEN,
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(data),
+    },
+    timeout: 10000,
+  });
+  req.on("error", (e) => console.log("发送失败:", e.message));
+  req.write(data);
+  req.end();
+}
 
-// 尝试密码登录
-bot.login();
+// 启动连接
+connect();
 
 // 状态服务器
 const http = require("http");
 http.createServer((req, res) => {
-  const url = (req.url||"").split("?")[0];
-  
-  if (url === "/submit") {
-    // 提交验证码
-    let body = "";
-    req.on("data",c=>body+=c);
-    req.on("end",()=>{
-      try {
-        const data = JSON.parse(body);
-        if (data.ticket) {
-          console.log("提交滑块ticket...");
-          bot.submitSlider(data.ticket);
-        }
-        if (data.sms) {
-          console.log("提交短信验证码:", data.sms);
-          bot.login(data.sms);
-        }
-        res.writeHead(200); res.end("ok");
-      } catch { res.writeHead(400); res.end("bad"); }
-    });
-    return;
-  }
-  
-  res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"});
-  res.end(`<html><head><meta charset=utf-8><meta http-equiv=refresh content=3></head>
-    <body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px;text-align:center">
-    <h2>🤖 高中2027 AI机器人</h2>
-    <p>QQ: ${QQ_ACCOUNT}</p>
+  res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});
+  res.end(`<html><body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px;text-align:center">
+    <h2>🤖 高中2027 QQ官方机器人</h2>
+    <p>AppID: ${APPID}</p>
     <p>AI: ${DEEPSEEK_KEY ? '✅已开启' : '❌未配置'}</p>
-    <p>状态: ${bot.isOnline?'✅已登录':'⏳登录中'}</p>
-    ${!bot.isOnline ? `
-    <p style="color:#ffb300">自动使用密码登录中...</p>
-    ${sliderUrl ? `<p>需要滑块验证👇</p>
-      <a href="${sliderUrl}" target="_blank" style="color:#4fc3f7;font-size:18px">点此打开验证页面</a>
-      <p style="color:#888">验证后机器人会自动继续</p>` : ''}
-    <p>如果一直登录失败，请重启服务生成新尝试</p>
-    ` : '<p style="color:#4caf50;font-size:20px">🎉 机器人已在线!</p>'}
+    <p>状态: ${ws?.readyState === 1 ? '✅已连接' : '⏳连接中...'}</p>
     </body></html>`);
 }).listen(process.env.PORT || 8080);
 
