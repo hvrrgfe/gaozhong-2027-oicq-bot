@@ -1,3 +1,4 @@
+let receivedEvents = [];
 const https = require("https");
 const http = require("http");
 const fs = require("fs");
@@ -68,6 +69,7 @@ function connect() {
 function handleEvent(msg) {
   const t = msg.t;
   const d = msg.d || {};
+  receivedEvents.push({ time: new Date().toISOString(), t: t, content: (d.content||"").slice(0,50), id: d.author?.id || d.group_openid || "" });
   const content = (d.content||"").replace(/<@![0-9]+>/g,"").trim();
   console.log("收到事件:", t, "内容:", content.slice(0,30));
   
@@ -123,14 +125,24 @@ function askAI(text) {
 
 // 状态页
 http.createServer((req, res) => {
+  const url = (req.url||"").split("?")[0];
+  if (url === "/debug") {
+    const events = JSON.stringify(receivedEvents.slice(-50));
+    res.writeHead(200, {"Content-Type":"application/json"}); res.end(events);
+    return;
+  }
   res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"});
   res.end(`<html><body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px;text-align:center">
     <h2>🤖 高中2027 QQ机器人</h2>
     <p>AppID: ${APPID}</p>
     <p>AI: ${DEEPSEEK_KEY ? '✅已开启' : '❌未配置'}</p>
     <p>状态: ${ws && ws.readyState===1 ? '✅已连接' : '⏳连接中...'}</p>
+    <p>收到事件: ${receivedEvents.length}个</p>
+    <p><a href="/debug" style="color:#4fc3f7">查看调试信息</a></p>
     </body></html>`);
 }).listen(process.env.PORT || 8080);
+
+
 
 // 启动
 (async () => {
