@@ -67,7 +67,9 @@ bot.on("system.online", () => {
 });
 
 bot.on("system.login.error", (e) => {
-  console.log("登录状态:", e.message);
+  console.log("登录状态:", e.message, "code:", e.code);
+  // 二维码过期/登录失败，5秒后重试生成新二维码
+  setTimeout(() => { try { bot.login(); } catch(err){} }, 5000);
 });
 
 bot.on("message.group", async (msg) => {
