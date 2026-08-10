@@ -75,12 +75,18 @@ function askAI(msg) {
   });
 }
 
-bot.on("system.login.qrcode", function () {
+bot.on("system.login.qrcode", function (event) {
   console.log("=== 请扫码登录 ===");
-  const rl = require("readline").createInterface({
-    input: process.stdin, output: process.stdout
-  });
-  rl.question("扫码后按回车...", () => { rl.close(); this.login(); });
+  try {
+    // 保存二维码为图片
+    if (event && event.image) {
+      fs.writeFileSync("/data/qrcode.png", event.image);
+      console.log("✅ 二维码已保存到 /data/qrcode.png");
+      console.log("🌐 访问状态页面查看二维码");
+    }
+  } catch(e) {
+    console.log("保存二维码失败:", e.message);
+  }
 });
 
 bot.on("system.login.error", (e) => {
@@ -111,13 +117,28 @@ process.on("uncaughtException", (e) => {
 bot.login();
 setInterval(() => {}, 60000);
 
-// 状态页面
+// 状态页面（显示二维码）
 const http = require("http");
 http.createServer((req, res) => {
+  if (req.url === "/qrcode.png") {
+    // 提供二维码图片
+    try {
+      const img = fs.readFileSync("/data/qrcode.png");
+      res.writeHead(200, {"Content-Type": "image/png"});
+      res.end(img);
+    } catch(e) {
+      res.writeHead(404);
+      res.end("no qrcode");
+    }
+    return;
+  }
   res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});
-  res.end(`<html><body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px">
+  res.end(`<html><body style="font-family:sans-serif;background:#1a0f0a;color:#fff;padding:30px;text-align:center">
     <h2>🤖 高中2027 AI机器人</h2><p>✅ 运行中</p>
     <p>QQ: ${QQ_ACCOUNT}</p>
     <p>AI: ${DEEPSEEK_KEY ? '已开启' : '未配置'}</p>
-    <p style="color:#ffb300">⚠️ 到 Railway Logs 查看登录二维码</p></body></html>`);
+    <p style="color:#ffb300">请用手机QQ扫下面的二维码登录👇</p>
+    <img src="/qrcode.png" style="max-width:300px;background:#fff;padding:10px;border-radius:10px"><br>
+    <p>扫码后刷新本页确认登录状态</p>
+    </body></html>`);
 }).listen(process.env.PORT || 8080);
