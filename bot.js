@@ -41,9 +41,9 @@ function getAccessToken() {
 // 连接WebSocket
 function connect() {
   const WebSocket = require("ws");
-  ws = new WebSocket("wss://api.bot.qq.com/websocket/", { headers: { Authorization: "QQBot " + accessToken } });
+  ws = new WebSocket("wss://api.bot.qq.com/websocket/");
   ws.on("open", () => {
-    console.log("WebSocket已打开，发送Identify...");
+    console.log("✅ WebSocket已连接，发送Identify...");
     ws.send(JSON.stringify({ op: 2, d: { token: "QQBot " + accessToken, intents: 1 << 25, shard: [0,1] } }));
   });
   ws.on("message", (data) => {
@@ -59,8 +59,9 @@ function connect() {
       }
     } catch(e) { console.log("解析消息失败:", e.message); }
   });
-  ws.on("close", () => { console.log("连接断开，重连中..."); clearInterval(heartbeatTimer); setTimeout(connect, 5000); });
-  ws.on("error", (e) => { console.log("WebSocket错误:", e.message); });
+  ws.on("close", (code, reason) => { console.log("连接断开:", code, "原因:", reason?.toString()||""); clearInterval(heartbeatTimer); setTimeout(connect, 5000); });
+  ws.on("error", (e) => { console.log("WebSocket错误:", e.message, e.stack?.slice(0,200)); });
+  ws.on("unexpected-response", (req, res) => { console.log("意外响应:", res.statusCode); res.on("data",d=>console.log("body:",d.toString())); });
 }
 
 // 处理事件
