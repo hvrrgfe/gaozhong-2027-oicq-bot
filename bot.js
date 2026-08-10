@@ -41,10 +41,10 @@ function getAccessToken() {
 // 连接WebSocket
 function connect() {
   const WebSocket = require("ws");
-  ws = new WebSocket("wss://api.sgroup.qq.com/websocket", { headers: { Authorization: "QQBot " + accessToken } });
+  ws = new WebSocket("wss://api.bot.qq.com/websocket/", { headers: { Authorization: "QQBot " + accessToken } });
   ws.on("open", () => {
     console.log("WebSocket已打开，发送Identify...");
-    ws.send(JSON.stringify({ op: 2, d: { token: "QQBot " + accessToken, intents: 1 << 30, shard: [0,1] } }));
+    ws.send(JSON.stringify({ op: 2, d: { token: "QQBot " + accessToken, intents: 1 << 25, shard: [0,1] } }));
   });
   ws.on("message", (data) => {
     try {
@@ -67,7 +67,7 @@ function connect() {
 function handleEvent(msg) {
   const t = msg.t;
   const d = msg.d || {};
-  if (t === "AT_MESSAGE_CREATE" || t === "GROUP_AT_MESSAGE_CREATE") {
+  if (t === "GROUP_AT_MESSAGE_CREATE") {
     const content = (d.content||"").replace(/<@![0-9]+>/g,"").trim();
     console.log("收到@消息:", content);
     const reply = async (text) => {
