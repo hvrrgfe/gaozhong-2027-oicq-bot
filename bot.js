@@ -67,35 +67,42 @@ function connect() {
 function handleEvent(msg) {
   const t = msg.t;
   const d = msg.d || {};
+  const content = (d.content||"").replace(/<@![0-9]+>/g,"").trim();
+  console.log("收到事件:", t, "内容:", content.slice(0,30));
+  
+  // 群@消息
   if (t === "GROUP_AT_MESSAGE_CREATE") {
-    const content = (d.content||"").replace(/<@![0-9]+>/g,"").trim();
-    console.log("收到@消息:", content);
-    const reply = async (text) => {
-      try {
-        // 群聊消息发送
-        const body = JSON.stringify({ msg_type: 0, content: text, msg_seq: Math.floor(Math.random()*100000), msg_id: d.id });
-        const req = https.request({
-          hostname: "api.sgroup.qq.com",
-          path: `/v2/groups/${d.group_openid}/messages`,
-          method: "POST",
-          headers: { "Authorization": "QQBot " + accessToken, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
-        }, (res) => { let rd=""; res.on("data",c=>rd+=c); res.on("end",()=>console.log("发送结果:",rd)); });
-        req.on("error", e => console.log("发送失败:", e.message));
-        req.write(body); req.end();
-      } catch(e) { console.log("发送异常:", e); }
-    };
-    // 关键词
-    if (content.includes("活动")) reply("🎯 本周活动：\n⚡谁是卷王(周六晚)\n🩺错题ICU(周日)\n📚云端自习室\n🏅积分头衔奖励");
-    else if (content.includes("积分")) reply("📊 积分体系：刷题+5/答疑+2/自习室+10/笔记+5，群头衔奖励，腾讯文档公示");
-    else if (content.includes("群号")) reply("🏫 高中2027，群号：1067936907");
-    else if (content.includes("你好") || content.includes("在吗")) reply("嘿！我在呢～(´▽`ʃƪ)");
-    else if (content.length > 3) {
-      // AI回复
-      if (DEEPSEEK_KEY) {
-        askAI(content).then(r => { if (r) reply(r); });
-      } else {
-        reply("小七在～有什么事吗？");
-      }
+    doReply(content, d, "group");
+  }
+  // 私聊消息
+  if (t === "C2C_MESSAGE_CREATE") {
+    doReply(content, d, "c2c");
+  }
+}
+
+// 回复消息
+function doReply(content, d, type) {
+  const send = (text) => {
+    const body = type === "group" ?
+      JSON.stringify({ msg_type: 0, content: text, msg_seq: Math.floor(Math.random()*100000), msg_id: d.id }) :
+      JSON.stringify({ msg_type: 0, content: text, msg_seq: Math.floor(Math.random()*100000), msg_id: d.id });
+    const path = type === "group" ? `/v2/groups/${d.group_openid}/messages` : `/v2/users/${d.author.id}/messages`;
+    const req = https.request({
+      hostname: "api.sgroup.qq.com", path: path, method: "POST",
+      headers: { "Authorization": "QQBot " + accessToken, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+    }, (res) => { let rd=""; res.on("data",c=>rd+=c); res.on("end",()=>console.log("发送结果:",rd.slice(0,50))); });
+    req.on("error", e => console.log("发送失败:", e.message));
+    req.write(body); req.end();
+  };
+  // 关键词+AI回复
+  if (content.includes("活动")) send("🎯 本周活动：\n⚡谁是卷王(周六晚)\n🩺错题ICU(周日)\n📚云端自习室\n🏅积分头衔奖励");
+  else if (content.includes("积分")) send("📊 积分体系：刷题+5/答疑+2/自习室+10/笔记+5，群头衔奖励，腾讯文档公示");
+  else if (content.includes("群号")) send("🏫 高中2027，群号：1067936907");
+  else if (content.length > 2) {
+    if (DEEPSEEK_KEY) {
+      askAI(content).then(r => { if (r) send(r); });
+    } else {
+      send("小七在～有什么事吗？(´▽`ʃƪ)");
     }
   }
 }
