@@ -33,9 +33,8 @@ function askAI(msg) {
 }
 
 // 连接QQ官方WebSocket API
-const wsUrl = "wss://sandbox.api.sgroup.qq.com/websocket";
-// 发送消息也用沙箱
-const apiHost = "sandbox.api.sgroup.qq.com";
+const wsUrl = "wss://api.sgroup.qq.com/websocket";
+const apiHost = "api.sgroup.qq.com";
 let ws = null;
 let heartbeatInterval = null;
 let seq = 0;
